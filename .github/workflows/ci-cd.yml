@@ -1,0 +1,96 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/mazenessam77
+  TRIVY_IMAGE: aquasec/trivy:latest
+
+jobs:
+  scan-code:
+    name: Scan source (deps, secrets, Dockerfiles)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy filesystem scan
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src $TRIVY_IMAGE fs \
+            --scanners vuln,secret,misconfig \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --skip-dirs node_modules --skip-files 'trivy-*.json' \
+            --exit-code 1 .
+
+  build-scan:
+    name: Build and scan ${{ matrix.service }} image
+    needs: scan-code
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        service: [server, client, db]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          docker build --pull \
+            -t $REGISTRY/blood-bank-system-${{ matrix.service }}:${{ github.sha }} \
+            ./${{ matrix.service }}
+      - name: Trivy image scan (blocks deploy on HIGH/CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $TRIVY_IMAGE image \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 \
+            $REGISTRY/blood-bank-system-${{ matrix.service }}:${{ github.sha }}
+      - name: Push to GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          IMG=$REGISTRY/blood-bank-system-${{ matrix.service }}
+          docker tag $IMG:${{ github.sha }} $IMG:latest
+          docker push $IMG:${{ github.sha }}
+          docker push $IMG:latest
+
+  deploy:
+    name: Deploy to production
+    needs: build-scan
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Copy compose file
+        run: scp -i ~/.ssh/deploy docker-compose.prod.yml ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/opt/bloodbank/docker-compose.yml
+      - name: Pull and restart
+        run: |
+          ssh -i ~/.ssh/deploy ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} bash -s <<SCRIPT
+          set -euo pipefail
+          cd /opt/bloodbank
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          export TAG=${{ github.sha }}
+          docker compose pull
+          docker compose up -d --remove-orphans --wait --wait-timeout 120
+          docker logout ghcr.io
+          echo "TAG=\$TAG" > .deployed
+          docker image prune -f
+          curl -fsS -o /dev/null http://127.0.0.1:4000/ && echo "Deployed ${{ github.sha }}"
+          SCRIPT

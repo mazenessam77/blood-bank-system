@@ -1,0 +1,36 @@
+# Production stack. Images come from GHCR, built and scanned by CI.
+# Secrets live in .env next to this file on the server, never in git.
+services:
+  db:
+    image: ghcr.io/mazenessam77/blood-bank-system-db:${TAG:-latest}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  server:
+    image: ghcr.io/mazenessam77/blood-bank-system-server:${TAG:-latest}
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  client:
+    image: ghcr.io/mazenessam77/blood-bank-system-client:${TAG:-latest}
+    # Loopback only: the Cloudflare tunnel on the host forwards to this port
+    ports:
+      - "127.0.0.1:4000:8080"
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db-data:
