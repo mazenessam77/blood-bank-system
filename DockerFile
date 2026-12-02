@@ -1,0 +1,32 @@
+FROM node:22-alpine AS frontend-build 
+Workdir /app/client
+
+COPY package.json package-lock.json ./
+RUN npm install 
+
+#install backend dependencies
+FROM node:22-alpine AS backend-build
+WORKDIR /app/server
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+#Stage 3: Production image
+FROM node:22-alpine AS production
+
+ENV NODE_ENV=production
+ENV PORT=4000
+ENV CLIENT_DIST=/app/client/dist
+
+WORKDIR /app/server
+
+COPY --from=backend-deps /app/server/node_modules ./node_modules
+COPY server/package*.json ./
+COPY server/src ./src
+
+COPY --from=frontend-build /app/client/dist /app/client/dist
+
+EXPOSE 4000
+
+USER node
+
+CMD ["npm", "start"]

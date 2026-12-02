@@ -1,0 +1,49 @@
+services:
+  db:
+    build: ./db
+    image: blood-bank-system-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bloodbank}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bloodbank}
+      POSTGRES_DB: ${POSTGRES_DB:-bloodbank}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build: ./server
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://${POSTGRES_USER:-bloodbank}:${POSTGRES_PASSWORD:-bloodbank}@db:5432/${POSTGRES_DB:-bloodbank}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  client:
+    build: ./client
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  # seed.js drops and recreates all tables, so it only runs on demand:
+  #   docker compose run --rm seed
+  seed:
+    build: ./server
+    command: ["node", "src/seed.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-bloodbank}:${POSTGRES_PASSWORD:-bloodbank}@db:5432/${POSTGRES_DB:-bloodbank}
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["seed"]
+
+volumes:
+  db-data:
