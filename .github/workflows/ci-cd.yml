@@ -93,18 +93,17 @@ jobs:
           resources:
             - ../prod
           images:
-            - name: blood-bank-system-server
-              newName: $REGISTRY/blood-bank-system-server
+            - name: $REGISTRY/blood-bank-system-server
               newTag: $TAG
-            - name: blood-bank-system-client
-              newName: $REGISTRY/blood-bank-system-client
+            - name: $REGISTRY/blood-bank-system-client
               newTag: $TAG
-            - name: blood-bank-system-db
-              newName: $REGISTRY/blood-bank-system-db
+            - name: $REGISTRY/blood-bank-system-db
               newTag: $TAG
           EOF
       - name: Apply and wait for rollout
         run: |
+          # The prod overlay has already renamed the images to GHCR, so match on those names
+          $KUBECTL kustomize k8s/overlays/release | grep -q "image: .*:$TAG" || { echo "Images not pinned to $TAG"; exit 1; }
           $KUBECTL apply -k k8s/overlays/release
           $KUBECTL rollout status -n bloodbank statefulset/postgres --timeout=180s
           $KUBECTL rollout status -n bloodbank deployment/backend --timeout=180s
