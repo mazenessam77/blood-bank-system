@@ -65,32 +65,27 @@ jobs:
     name: Deploy to production
     needs: build-scan
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # Self-hosted runner on the Azure VM: it dials out to GitHub, so SSH stays closed to the internet
+    runs-on: [self-hosted, bloodbank-prod]
     environment: production
     concurrency: production
     permissions:
       contents: read
       packages: read
+    env:
+      TAG: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up SSH
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-      - name: Copy compose file
-        run: scp -i ~/.ssh/deploy docker-compose.prod.yml ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/opt/bloodbank/docker-compose.yml
+      - name: Install compose file
+        run: install -m 644 docker-compose.prod.yml /opt/bloodbank/docker-compose.yml
       - name: Pull and restart
+        working-directory: /opt/bloodbank
         run: |
-          ssh -i ~/.ssh/deploy ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} bash -s <<SCRIPT
-          set -euo pipefail
-          cd /opt/bloodbank
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-          export TAG=${{ github.sha }}
           docker compose pull
-          docker compose up -d --remove-orphans --wait --wait-timeout 120
           docker logout ghcr.io
-          echo "TAG=\$TAG" > .deployed
+          docker compose up -d --remove-orphans --wait --wait-timeout 120
+          echo "TAG=$TAG" > .deployed
           docker image prune -f
-          curl -fsS -o /dev/null http://127.0.0.1:4000/ && echo "Deployed ${{ github.sha }}"
-          SCRIPT
+      - name: Smoke test
+        run: curl -fsS -o /dev/null http://127.0.0.1:4000/ && echo "Deployed $TAG"
