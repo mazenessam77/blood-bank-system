@@ -4,6 +4,8 @@ kind: Ingress
 metadata:
   name: bloodbank
   namespace: bloodbank
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: bloodbank-ratelimit@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:

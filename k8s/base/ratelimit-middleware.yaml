@@ -1,0 +1,14 @@
+# Site-wide limit per visitor. Behind the Cloudflare tunnel every request comes from the
+# host, so the visitor is keyed by Cloudflare's Cf-Connecting-Ip header instead of the source IP.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ratelimit
+  namespace: bloodbank
+spec:
+  rateLimit:
+    average: 20
+    period: 1s
+    burst: 50
+    sourceCriterion:
+      requestHeaderName: Cf-Connecting-Ip

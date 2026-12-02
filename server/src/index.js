@@ -6,6 +6,7 @@ import express from 'express';
 import cors from 'cors';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { pool, STATUS_SQL } from './db.js';
 
 const app = express();
@@ -50,13 +51,30 @@ function auth(req, res, next) {
   }
 }
 
+// Every request reaches the app through Cloudflare -> Traefik -> nginx, so req.ip is the
+// nginx pod for everyone. Cloudflare's header carries the real visitor; port 4000 is not
+// reachable from the internet, so it can't be forged around the tunnel.
+const clientIp = (req) => ipKeyGenerator(req.get('cf-connecting-ip') || req.ip);
+
+// Only failed attempts count, so staff who sign in correctly are never locked out.
+const loginLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 5,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: clientIp,
+  validate: { xForwardedForHeader: false },
+  message: { error: 'Too many failed login attempts. Try again in a minute.' },
+});
+
 const UNIT_SELECT = `
   SELECT u.id, u.unit_code, u.blood_type, u.received_date, u.expiration_date, u.issued_at,
          (u.expiration_date - CURRENT_DATE) AS days_left,
          ${STATUS_SQL} AS status
   FROM blood_units u`;
 
-app.post('/api/auth/login', wrap(async (req, res) => {
+app.post('/api/auth/login', loginLimiter, wrap(async (req, res) => {
   const { email, password } = req.body ?? {};
   const { rows } = await pool.query('SELECT * FROM staff WHERE email = $1', [String(email || '').toLowerCase()]);
   const user = rows[0];
