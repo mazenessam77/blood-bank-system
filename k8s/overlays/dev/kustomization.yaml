@@ -1,0 +1,6 @@
+# Local k3d cluster: images are imported from the local Docker by scripts/k3d-deploy.sh
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ../../security

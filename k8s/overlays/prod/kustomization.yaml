@@ -1,0 +1,16 @@
+# Azure VM k3s cluster. CI pins newTag to the commit SHA at deploy time.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ../../security
+images:
+  - name: blood-bank-system-server
+    newName: ghcr.io/mazenessam77/blood-bank-system-server
+    newTag: latest
+  - name: blood-bank-system-client
+    newName: ghcr.io/mazenessam77/blood-bank-system-client
+    newTag: latest
+  - name: blood-bank-system-db
+    newName: ghcr.io/mazenessam77/blood-bank-system-db
+    newTag: latest

@@ -62,7 +62,7 @@ jobs:
           docker push $IMG:latest
 
   deploy:
-    name: Deploy to production
+    name: Deploy to production (k3s)
     needs: build-scan
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     # Self-hosted runner on the Azure VM: it dials out to GitHub, so SSH stays closed to the internet
@@ -74,18 +74,43 @@ jobs:
       packages: read
     env:
       TAG: ${{ github.sha }}
+      KUBECONFIG: /var/lib/ghrunner/.kube/config
+      KUBECTL: /usr/local/bin/kubectl
     steps:
       - uses: actions/checkout@v4
-      - name: Install compose file
-        run: install -m 644 docker-compose.prod.yml /opt/bloodbank/docker-compose.yml
-      - name: Pull and restart
-        working-directory: /opt/bloodbank
+      # k3s runs on the node's Docker, so images pulled here are what the pods start from
+      - name: Pull scanned images
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-          docker compose pull
+          for s in server client db; do docker pull $REGISTRY/blood-bank-system-$s:$TAG; done
           docker logout ghcr.io
-          docker compose up -d --remove-orphans --wait --wait-timeout 120
-          echo "TAG=$TAG" > .deployed
-          docker image prune -f
+      - name: Pin images to this commit
+        run: |
+          mkdir -p k8s/overlays/release
+          cat > k8s/overlays/release/kustomization.yaml <<EOF
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../prod
+          images:
+            - name: blood-bank-system-server
+              newName: $REGISTRY/blood-bank-system-server
+              newTag: $TAG
+            - name: blood-bank-system-client
+              newName: $REGISTRY/blood-bank-system-client
+              newTag: $TAG
+            - name: blood-bank-system-db
+              newName: $REGISTRY/blood-bank-system-db
+              newTag: $TAG
+          EOF
+      - name: Apply and wait for rollout
+        run: |
+          $KUBECTL apply -k k8s/overlays/release
+          $KUBECTL rollout status -n bloodbank statefulset/postgres --timeout=180s
+          $KUBECTL rollout status -n bloodbank deployment/backend --timeout=180s
+          $KUBECTL rollout status -n bloodbank deployment/frontend --timeout=180s
       - name: Smoke test
         run: curl -fsS -o /dev/null http://127.0.0.1:4000/ && echo "Deployed $TAG"
+      - name: Clean up dangling images
+        if: always()
+        run: docker image prune -f
